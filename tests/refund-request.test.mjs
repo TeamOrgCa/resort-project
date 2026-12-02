@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { loadTsModule } from "./helpers/load-ts-module.mjs";
 
 const reservationId = "22222222-2222-4222-8222-222222222222";
-function harness({ authenticated = true, rpcError = null, notificationFails = false } = {}) {
+function harness({ authenticated = true, rpcError = null, notificationFails = false, refunds = [], methods = [] } = {}) {
   const calls = [], notices = [];
   const client = {
-    from: () => { const q = { select: () => q, eq: () => q, then: resolve => Promise.resolve({ data: [], error: null }).then(resolve) }; return q; },
+    from: table => { const q = { select: () => q, eq: () => q, then: resolve => Promise.resolve({ data: table === "refund_requests" ? refunds : methods, error: null }).then(resolve) }; return q; },
     auth: { getUser: async () => ({ data: { user: authenticated ? { id: "guest" } : null }, error: null }) },
-    rpc: async (name, args) => { calls.push({ name, args }); return { data: rpcError ? null : name === "get_guest_refund_overview" ? { refunds: [], eligible: [{ reservation_id: reservationId, amount: 500 }] } : "refund", error: rpcError }; },
+    rpc: async (name, args) => { calls.push({ name, args }); return { data: rpcError ? null : name === "get_guest_refund_overview" ? { refunds: refunds.map(({ refund_id, status }) => ({ refund_id, status })), eligible: [{ reservation_id: reservationId, amount: 500 }] } : "refund", error: rpcError }; },
   };
   const route = loadTsModule("app/api/reservations/refund/route.ts", {
     "@/lib/supabase/server": { createClient: async () => client },
@@ -41,4 +41,15 @@ test("refund overview is private and conflicts and unauthorized reservations sur
 });
 test("notification failure does not fail an already saved refund request", async () => {
   const h = harness({ notificationFails: true }); assert.equal((await h.post({ reservationId })).status, 201);
+});
+
+test("guest overview offers proof only for completed online payouts, including archived payment methods", async () => {
+  const refund = (n, status, payout_method, proof = true) => ({ refund_id: String(n), status, payout_method, proof_path: proof ? `${n}/proof.png` : null });
+  const h = harness({ refunds: [refund(1, "refunded", "GCash"), refund(2, "refunded", "Cash"), refund(3, "payout_submitted", "GCash"), refund(4, "refunded", "GCash", false), refund(5, "refunded", "Old bank"), refund(6, "refunded", "At resort")],
+    methods: [{ name: "GCash", type: "ewallet", is_active: true }, { name: "Cash", type: "cash", is_active: true }, { name: "Old bank", type: "bank", is_active: false }, { name: "At resort", type: "cash", is_active: true }] });
+  const response = await h.GET(), body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(body.refunds.map(row => row.canViewTransferProof), [true, false, false, false, true, false]);
+  assert.ok(body.refunds.every(row => !Object.hasOwn(row, "proof_path")));
+  assert.deepEqual(body.paymentMethods.map(row => row.name), ["GCash"]);
 });

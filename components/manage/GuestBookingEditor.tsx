@@ -71,7 +71,10 @@ export default function GuestBookingEditor({ reservationId, onSaved, onBusyChang
     catch (cause) { previewError = cause instanceof Error ? cause.message : "Unable to calculate the bill."; }
   }
   const choices = detail.catalogServices.filter(service => service.is_active || detail.services.some(old => old.service_id === service.service_id));
-  const unchanged = !roomsChanged && (unitId === (detail.units?.length === 1 ? detail.units[0].unit_id : detail.units ? null : undefined)) && counts.adultCount + counts.childCount === r.adult_count + r.child_count && services.length === detail.services.length
+  const guestsUnchanged = r.commercial_type === "public_swimming"
+    ? counts.adultCount === r.adult_count && counts.childCount === r.child_count
+    : counts.adultCount + counts.childCount === r.adult_count + r.child_count;
+  const unchanged = !roomsChanged && (unitId === (detail.units?.length === 1 ? detail.units[0].unit_id : detail.units ? null : undefined)) && guestsUnchanged && services.length === detail.services.length
     && services.every(service => detail.services.some(old => old.service_id === service.serviceId && old.quantity === service.quantity));
   const edit = preview && !previewError ? parseGuestBookingEdit({ ...counts, ...(unitId !== undefined ? { unitId } : {}), ...(roomsChanged ? { swimmingRooms: rooms } : {}), services, expectedTotal: preview.total, version: detail.version }) : null;
   const restriction = edit ? guestEditRestriction(detail, edit) : null;

@@ -10,7 +10,7 @@ globalThis.HTMLElement = dom.window.HTMLElement; globalThis.IS_REACT_ACT_ENVIRON
 const { createRoot } = await import("react-dom/client");
 after(() => dom.window.close());
 const id = "11111111-1111-4111-8111-111111111111", walkId = "22222222-2222-4222-8222-222222222222";
-async function mount({ failProfiles = false, detailFails = false, reviewable = false, rescheduleState = null, legacyPermission = true } = {}) {
+async function mount({ failProfiles = false, detailFails = false, reviewable = false, rescheduleState = null, legacyPermission = true, archival = false, archiveFails = false } = {}) {
   const originalFetch = globalThis.fetch, reads = [], requests = []; let failDetail = detailFails;
   const state = { reviewError: false, deferReview: null };
   const r = { reservation_id: id, reference_number: "MV-WALKIN", guest_id: null, walk_in_guest_id: walkId,
@@ -23,8 +23,9 @@ async function mount({ failProfiles = false, detailFails = false, reviewable = f
       { ...r, reservation_id: "44444444-4444-4444-8444-444444444444", reference_number: "MV-MISSING", walk_in_guest_id: "missing", status: "cancelled" }],
     guests: [{ id: walkId, first_name: "Juan", last_name: "Online" }], walk_in_guests: [{ walk_in_guest_id: walkId, ...guest }],
     reservation_reschedules: [{ reschedule_id: "reschedule", reservation_id: id, requested_by: null, old_start: r.start_datetime, old_end: r.end_datetime, new_start: r.start_datetime, new_end: r.end_datetime, reschedule_fee: 50, rate_adjustment: 0, reason: "Family schedule changed", status: "approved", created_at: r.created_at }],
-    ocular_visits: [], ocular_time_slots: [], staff_users: [{ id: "staff", role: "staff" }], role_permissions: [{ role: "staff", permissions: ["records"] }],
+    ocular_visits: [], ocular_time_slots: [], staff_users: [{ id: "staff", role: archival ? "admin" : "staff" }], role_permissions: [{ role: "staff", permissions: ["records"] }], admin_record_archives: [],
   };
+  if (archival) data.ocular_visits.push({ visit_id: "visit", reference_number: "MV-VISIT", guest_id: walkId, scheduled_date: "2020-06-14", status: "completed", created_at: r.created_at });
   if (reviewable) {
     data.reservation_reschedules[0].status = "pending";
     data.ocular_visits.push({ visit_id: "visit", reference_number: "MV-VISIT", guest_id: walkId, scheduled_date: "2027-06-14", time_slot_id: "slot", status: "pending", created_at: r.created_at });
@@ -40,7 +41,7 @@ async function mount({ failProfiles = false, detailFails = false, reviewable = f
       let rows = (data[table] ?? []).filter(row => predicates.every(predicate => predicate(row)));
       if (range) rows = rows.slice(range[0], range[1] + 1);
       if (fields) rows = rows.map(row => Object.fromEntries(fields.split(",").map(field => [field.trim(), row[field.trim()]])));
-      return { data: rows, error: failProfiles && table === "walk_in_guests" ? { message: "Read failed" } : null };
+      return { data: rows, error: failProfiles && table === "walk_in_guests" || archiveFails && table === "admin_record_archives" ? { message: "Read failed" } : null };
     };
     const q = { select: selected => { fields = selected; return q; }, order: () => q,
       range: (from, to) => { range = [from, to]; return q; }, in: (key, values) => { predicates.push(row => values.includes(row[key])); return q; },
@@ -50,6 +51,13 @@ async function mount({ failProfiles = false, detailFails = false, reviewable = f
     return q;
   } };
   globalThis.fetch = async (url, options) => {
+    if (options?.method === "PATCH") {
+      const body = JSON.parse(options.body); requests.push({ url, method: "PATCH", body });
+      let record = data.admin_record_archives.find(row => row.record_type === body.recordType && row.record_id === body.recordId);
+      if (!record) { record = { record_type: body.recordType, record_id: body.recordId }; data.admin_record_archives.push(record); }
+      record.archived_at = body.archive ? "2026-12-02T00:00:00Z" : null; record.reason = body.reason; record.automatic = false;
+      return Response.json({ success: true, record, message: body.archive ? "Record archived." : "Record restored." });
+    }
     if (options?.method === "POST") {
       requests.push({ url, method: "POST", body: JSON.parse(options.body) });
       const finish = () => {
@@ -121,6 +129,10 @@ test("profile and detail failures show errors, and details can be retried", asyn
 });
 
 const button = (container, text) => [...container.querySelectorAll("button")].find(button => button.textContent.trim() === text);
+async function archiveStatus(container, status) {
+  const select = container.querySelector('[aria-label="Archive status"]');
+  await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value").set.call(select, status); select.dispatchEvent(new window.Event("change", { bubbles: true })); });
+}
 async function typeReason(dialog, value) {
   const input = dialog.querySelector("textarea");
   await act(async () => {
@@ -128,6 +140,48 @@ async function typeReason(dialog, value) {
     input.dispatchEvent(new window.Event("input", { bubbles: true }));
   });
 }
+
+test("administrators archive and restore each Records tab with a reason and confirmation", async () => {
+  for (const [tab, reference, type, recordId] of [["Reservation Records", "MV-WALKIN", "reservation", id], ["Reschedule History", "MV-WALKIN", "reschedule", "reschedule"], ["Ocular Visit Records", "MV-VISIT", "ocular", "visit"]]) {
+    const h = await mount({ archival: true });
+    try {
+      await click(button(h.container.querySelector('[aria-label="Record sections"]'), tab));
+      await click(row(h.container, reference).querySelector('[aria-haspopup="menu"]'));
+      await click(button(document.body.querySelector('[role="menu"]'), "Archive"));
+      let dialog = document.querySelector('[role="dialog"]');
+      assert.equal(button(dialog, "Confirm archive").disabled, true);
+      await typeReason(dialog, "Old historical record");
+      assert.equal(h.requests.length, 0);
+      await click(button(dialog, "Confirm archive"));
+      assert.equal(row(h.container, reference), undefined);
+      assert.deepEqual(h.requests[0], { url: "/api/admin/records/archive", method: "PATCH", body: { recordType: type, recordId, archive: true, expectedArchivedAt: null, reason: "Old historical record" } });
+      await archiveStatus(h.container, "Archived");
+      assert.match(row(h.container, reference).textContent, /Old historical record/);
+      await click(row(h.container, reference).querySelector('[aria-haspopup="menu"]'));
+      await click(button(document.body.querySelector('[role="menu"]'), "Restore"));
+      dialog = document.querySelector('[role="dialog"]');
+      await typeReason(dialog, "Needed for follow-up"); await click(button(dialog, "Confirm restore"));
+      assert.equal(h.requests[1].body.expectedArchivedAt, "2026-12-02T00:00:00Z");
+      assert.equal(h.requests[1].body.archive, false);
+      assert.equal(row(h.container, reference), undefined);
+      await archiveStatus(h.container, "Active"); assert.ok(row(h.container, reference));
+    } finally { await h.close(); }
+  }
+});
+
+test("active reservations cannot be archived and staff see only View actions", async () => {
+  const h = await mount({ archival: true });
+  try {
+    await click(row(h.container, "MV-ONLINE").querySelector('[aria-haspopup="menu"]'));
+    assert.equal(button(document.body.querySelector('[role="menu"]'), "Archive").disabled, true);
+  } finally { await h.close(); }
+  const staff = await mount();
+  try { assert.equal(staff.container.querySelector('[aria-haspopup="menu"]'), null); assert.ok(button(row(staff.container, "MV-WALKIN"), "View")); }
+  finally { await staff.close(); }
+  const failed = await mount({ archiveFails: true });
+  try { assert.match(failed.container.textContent, /admin-record-archival-migration.sql/); }
+  finally { await failed.close(); }
+});
 
 test("applied reschedules are history records with a View action and no approval controls", async () => {
   const h = await mount({ reviewable: true, rescheduleState: "approved" });

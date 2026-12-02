@@ -172,3 +172,20 @@ test('Room Management exposes and saves the editable eight-hour swimming room pr
     assert.equal(posts.length,1);assert.equal(posts[0].action,'configure');assert.equal(posts[0].input.rate_8_hours,900);
   } finally { await h.close(); }
 });
+
+test('included private rooms present one package check-in without separate occupant controls',async()=>{
+ for(const included of [true,false]){
+  let submitted;
+  const reserved={...room,private_swimming_only:included,upcoming:[{assignment_id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',occupants:2,reservation:{status:'confirmed',reference_number:'PRIVATE-PACKAGE',commercial_type:'private_swimming'}}]};
+  const h=await mount('components/admin/rooms/RoomActionDialog.tsx',{action:'check_in',rooms:[reserved],classifications:[c],initialRoomId:reserved.room_id,now:Date.now(),onClose(){},onSaved(){}},async(_url,options)=>{submitted=JSON.parse(options.body);return Response.json({success:true,result:{}});});
+  try{
+   if(included){assert.match(h.container.textContent,/Check In Private Package/);assert.match(h.container.textContent,/both included Standard rooms together/);assert.equal(field('Confirm actual occupants'),undefined);}
+   else assert.ok(field('Confirm actual occupants'));
+   await click(button('Review & Confirm'));
+   if(included)assert.match(document.querySelector('[role="alertdialog"]').textContent,/both included Standard rooms together/);
+   await click(button('Save action'));
+   assert.equal(submitted.input.assignment_id,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+   assert.equal(submitted.input.occupants,included?undefined:2);
+  } finally {await h.close();}
+ }
+});

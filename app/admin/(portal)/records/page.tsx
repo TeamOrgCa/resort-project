@@ -58,6 +58,12 @@ export default function AdminRecordsPage() {
   const [canResolveLegacyReschedules, setCanResolveLegacyReschedules] = useState(false);
   const [canApproveOcular, setCanApproveOcular] = useState(false);
   const [canCancelOcular, setCanCancelOcular] = useState(false);
+  const [canArchive, setCanArchive] = useState(false);
+  const [archiveFilter, setArchiveFilter] = useState("Active");
+  const [archiveSelection, setArchiveSelection] = useState<{ type: string; row: AdminTableRow } | null>(null);
+  const [archiveReason, setArchiveReason] = useState("");
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const archiving = useRef(false);
   const [selectedReservation, setSelectedReservation] = useState<AdminTableRow | null>(null);
   const [rescheduleDetail, setRescheduleDetail] = useState<AdminTableRow | null>(null);
   const [selectedReview, setSelectedReview] = useState<RecordReview | null>(null);
@@ -70,11 +76,13 @@ export default function AdminRecordsPage() {
     const loadRecords = async () => {
       try {
         const supabase = createClient();
-        const [{ data: reservationData, error: reservationError }, { data: rescheduleData, error: rescheduleError }, { data: ocularData, error: ocularError }, { data: slotData, error: slotError }] = await Promise.all([
+        const [{ data: reservationData, error: reservationError }, { data: rescheduleData, error: rescheduleError }, { data: ocularData, error: ocularError }, { data: slotData, error: slotError }, archiveData] = await Promise.all([
           fetchAllPages((from, to) => supabase.from("reservations").select("reservation_id, reference_number, commercial_type, guest_id, walk_in_guest_id, start_datetime, end_datetime, adult_count, child_count, status, created_at").order("created_at", { ascending: false }).order("reservation_id").range(from, to)).then(data => ({ data, error: null })),
           fetchAllPages((from, to) => supabase.from("reservation_reschedules").select("reschedule_id, reservation_id, requested_by, old_start, old_end, new_start, new_end, reschedule_fee, rate_adjustment, reason, status, created_at").order("created_at", { ascending: false }).order("reschedule_id").range(from, to)).then(data => ({ data, error: null })),
           fetchAllPages((from, to) => supabase.from("ocular_visits").select("visit_id, reference_number, guest_id, scheduled_date, time_slot_id, status, review_reason, cancellation_reason, created_at").order("created_at", { ascending: false }).order("visit_id").range(from, to)).then(data => ({ data, error: null })),
           supabase.from("ocular_time_slots").select("slot_id, start_time, end_time"),
+          fetchAllPages<{ record_type: string; record_id: string; archived_at: string | null; reason: string; automatic: boolean }>((from, to) => supabase.from("admin_record_archives").select("record_type,record_id,archived_at,reason,automatic").order("record_type").order("record_id").range(from, to))
+            .catch(() => { throw new Error("Unable to load record archives. Apply admin-record-archival-migration.sql, then retry."); }),
         ]);
         if (reservationError || rescheduleError || ocularError || slotError) throw reservationError ?? rescheduleError ?? ocularError ?? slotError;
         const reservationRows = (reservationData as Array<Record<string, string | number | null>> | null) ?? [];
@@ -100,10 +108,18 @@ export default function AdminRecordsPage() {
         setReschedules((((rescheduleData as Array<Record<string, string | number | null>> | null) ?? []).map((row) => ({ id: String(row.reschedule_id), reference: reservationReference[String(row.reservation_id)] ?? "-", guest: reservationMap[String(row.reservation_id)] ? reservationGuestName(reservationMap[String(row.reservation_id)]) : guestName(row.requested_by), oldDates: `${dateTime(String(row.old_start))} - ${dateTime(String(row.old_end))}`, newDates: `${dateTime(String(row.new_start))} - ${dateTime(String(row.new_end))}`, additionalCharge: `₱${(Number(row.reschedule_fee ?? 0) + Number(row.rate_adjustment ?? 0)).toFixed(2)}`, reason: String(row.reason ?? "Not recorded"), status: rescheduleStatus(String(row.status ?? "")), recordedAt: dateTime(String(row.created_at)) }))));
         const slots = Object.fromEntries(((slotData as Array<{ slot_id: string; start_time: string; end_time: string }> | null) ?? []).map((slot) => [slot.slot_id, `${slot.start_time.slice(0, 5)}–${slot.end_time.slice(0, 5)}`]));
         setOcularVisits((((ocularData as Array<Record<string, string | number | null>> | null) ?? []).map((row) => ({ id: String(row.visit_id), reference: String(row.reference_number), guest: guestName(row.guest_id), scheduledDate: dateOnly(String(row.scheduled_date)), timeSlot: slots[String(row.time_slot_id)] ?? "-", status: titleCase(String(row.status ?? "")), reason: String(row.cancellation_reason ?? row.review_reason ?? "-"), createdAt: dateTime(String(row.created_at)) }))));
+        const archiveMap = new Map(archiveData.map(row => [`${row.record_type}:${row.record_id}`, row]));
+        const withArchive = (type: string) => (rows: AdminTableRow[]) => rows.map(row => {
+          const archive = archiveMap.get(`${type}:${row.id}`);
+          return { ...row, archivedAt: archive?.archived_at ?? "", archiveStatus: archive?.archived_at ? "Archived" : "Active",
+            archivedOn: dateTime(archive?.archived_at ?? null), archiveReason: archive?.reason ?? "-", archiveSource: archive?.archived_at ? archive.automatic ? "Automatic" : "Administrator" : "-" };
+        });
+        setReservations(withArchive("reservation")); setReschedules(withArchive("reschedule")); setOcularVisits(withArchive("ocular"));
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
           const { data: staff } = await supabase.from("staff_users").select("role").eq("id", user.id).maybeSingle<{ role: StaffRole }>();
           if (staff) {
+            setCanArchive(staff.role === "admin");
             const { data: grants } = staff.role === "admin" ? { data: null } : await supabase.from("role_permissions").select("permissions").eq("role", staff.role).maybeSingle();
             if (mounted) {
               setCanResolveLegacyReschedules(hasPermission(staff.role, grants?.permissions ?? [], "reschedule_approval"));
@@ -112,8 +128,8 @@ export default function AdminRecordsPage() {
             }
           }
         }
-      } catch {
-        if (mounted) setError("Failed to load records.");
+      } catch (cause) {
+        if (mounted) setError(cause instanceof Error && cause.message.startsWith("Unable to load record archives.") ? cause.message : "Failed to load records.");
       } finally {
         if (mounted) setIsLoading(false);
       }
@@ -159,7 +175,22 @@ export default function AdminRecordsPage() {
   };
 
   const [ocularDetail, setOcularDetail] = useState<AdminTableRow | null>(null);
-  const activeRows = useMemo(() => activeTab === "Reservation Records" ? reservations : activeTab === "Reschedule History" ? reschedules : ocularVisits, [activeTab, ocularVisits, reservations, reschedules]);
+  const tabRows = useMemo(() => activeTab === "Reservation Records" ? reservations : activeTab === "Reschedule History" ? reschedules : ocularVisits, [activeTab, ocularVisits, reservations, reschedules]);
+  const activeRows = useMemo(() => archiveFilter === "All" ? tabRows : tabRows.filter(row => row.archiveStatus === archiveFilter), [tabRows, archiveFilter]);
+  const saveArchive = async () => {
+    if (!archiveSelection || archiving.current || archiveReason.trim().length < 3) return;
+    archiving.current = true; setBusyId(archiveSelection.row.id); setArchiveError(null);
+    try {
+      const response = await fetch("/api/admin/records/archive", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        recordType: archiveSelection.type, recordId: archiveSelection.row.id, archive: !archiveSelection.row.archivedAt,
+        expectedArchivedAt: archiveSelection.row.archivedAt || null, reason: archiveReason.trim(),
+      }) });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message ?? "Unable to update archive status.");
+      setMessage(result.message); setError(null); setArchiveSelection(null); setRefreshKey(value => value + 1);
+    } catch (cause) { setArchiveError(cause instanceof Error ? cause.message : "Unable to update archive status."); }
+    finally { archiving.current = false; setBusyId(null); }
+  };
 
   return (
     <div>
@@ -168,22 +199,35 @@ export default function AdminRecordsPage() {
       {message ? <p role="status" className="mt-4 rounded-xl border border-green-300 bg-green-50 px-3 py-2 text-sm text-neutral">{message}</p> : null}
       <section className="admin-panel mt-6">
         <AdminTabs tabs={tabs} value={activeTab} onChange={setActiveTab} label="Record sections" />
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+          <label className="text-sm font-medium text-neutral">Archive status<select aria-label="Archive status" className="admin-field mt-1 block" value={archiveFilter} onChange={event => setArchiveFilter(event.target.value)}>{["Active", "Archived", "All"].map(value => <option key={value}>{value}</option>)}</select></label>
+          <p className="max-w-2xl text-sm text-neutral/70">Closed records older than 2 years are archived daily at 4 AM. Restored records remain active. Archives retain the original booking and payment history.</p>
+        </div>
         {activeTab === "Reschedule History" && <p className="mb-4 text-sm text-neutral/70">Eligible guest reschedules apply automatically after availability and fee checks. Review the original/new schedules, charges and reason here. Older pending or rejected entries retain their historical status.</p>}
         <AdminTablePreview
-          key={activeTab}
+          key={`${activeTab}:${archiveFilter}`}
           title={activeTab}
           isLoading={isLoading}
-          columns={activeTab === "Reservation Records" ? reservationColumns : activeTab === "Reschedule History" ? rescheduleColumns : ocularColumns}
+          columns={[...(activeTab === "Reservation Records" ? reservationColumns : activeTab === "Reschedule History" ? rescheduleColumns : ocularColumns), ...(archiveFilter === "Active" ? [] : [{ key: "archiveStatus", label: "Archive status" }, { key: "archivedOn", label: "Archived on" }, { key: "archiveSource", label: "Archived by" }, { key: "archiveReason", label: "Archive reason" }])]}
           rows={activeRows}
           pageSize={25}
           showResetFilters
           defaultSort={{ key: activeTab === "Reservation Records" ? "checkIn" : activeTab === "Reschedule History" ? "recordedAt" : "scheduledDate", direction: "desc" }}
           filters={[{ key: "status", label: "Status", options: activeTab === "Reschedule History" ? ["Applied", "Legacy pending", "Previously rejected"] : activeTab === "Ocular Visit Records" ? ["Pending", "Confirmed", "Completed", "Rejected", "Cancelled"] : ["Pending", "Confirmed", "Cancelled", "Completed", "No Show"] }]}
-          rowActions={["View"]}
-          onRowAction={(action, row) => { if (action !== "View") return; if (activeTab === "Ocular Visit Records") setOcularDetail(row); else if (activeTab === "Reschedule History") setRescheduleDetail(row); else setSelectedReservation(row); }}
-          isRowActionDisabled={() => Boolean(busyId)}
+          rowActions={canArchive ? ["View", "Archive / restore"] : ["View"]}
+          getRowActionLabel={(action, row) => action === "View" ? "View" : row.archivedAt ? "Restore" : "Archive"}
+          onRowAction={(action, row) => { if (action === "Archive / restore") { setArchiveSelection({ type: activeTab === "Reservation Records" ? "reservation" : activeTab === "Reschedule History" ? "reschedule" : "ocular", row }); setArchiveReason(""); setArchiveError(null); return; } if (action !== "View") return; if (activeTab === "Ocular Visit Records") setOcularDetail(row); else if (activeTab === "Reschedule History") setRescheduleDetail(row); else setSelectedReservation(row); }}
+          isRowActionDisabled={(action, row) => Boolean(busyId) || action !== "View" && !row.archivedAt && !["Completed", "Cancelled", "Expired", "Rejected", "No Show", "Applied", "Previously rejected"].includes(row.status)}
         />
       </section>
+      {archiveSelection && <RecordDialog variant="admin" title={archiveSelection.row.archivedAt ? "Restore record" : "Archive record"} reference={archiveSelection.row.reference} busy={Boolean(busyId)} onClose={() => { if (!archiving.current) setArchiveSelection(null); }}>
+        <form className="space-y-4" onSubmit={event => { event.preventDefault(); void saveArchive(); }}>
+          <p className="text-sm text-neutral/70">{archiveSelection.row.archivedAt ? "Restore this record to the active Records list and exclude it from automatic archiving." : "Move this closed record to the archive. Its booking, financial records and reports remain available."}</p>
+          <label className="block text-sm font-medium">Reason<textarea aria-label="Archive or restore reason" required minLength={3} maxLength={500} rows={3} className="admin-field mt-1 w-full" value={archiveReason} onChange={event => setArchiveReason(event.target.value)} /></label>
+          {archiveError && <p role="alert" className="text-sm text-red-700">{archiveError}</p>}
+          <div className="flex justify-end gap-3"><button type="button" className="admin-button-secondary" disabled={Boolean(busyId)} onClick={() => setArchiveSelection(null)}>Cancel</button><button type="submit" className="admin-button-primary" disabled={Boolean(busyId) || archiveReason.trim().length < 3}>{busyId ? "Saving..." : archiveSelection.row.archivedAt ? "Confirm restore" : "Confirm archive"}</button></div>
+        </form>
+      </RecordDialog>}
       {rescheduleDetail && <RecordDialog variant="admin" title="Reschedule history details" reference={rescheduleDetail.reference} busy={false} onClose={() => setRescheduleDetail(null)}>
         <dl className="grid gap-3 sm:grid-cols-2">{rescheduleColumns.map(column => <div key={column.key}><dt className="text-sm text-neutral/60">{column.label}</dt><dd className="break-words">{rescheduleDetail[column.key]}</dd></div>)}</dl>
         {rescheduleDetail.status === "Legacy pending" ? <div className="mt-5 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createNotifications } from "@/lib/notifications";
 import { uuidPattern } from "@/lib/booking/reservation-edit";
+import { canViewRefundTransferProof } from "@/lib/booking/refund-proof";
 
 export async function PATCH(request: Request) {
   const client = await createClient();
@@ -29,12 +30,14 @@ export async function GET() {
     return NextResponse.json({ message: "Unable to load refund details. Please try again later." }, { status: 503 });
   }
   const [destinations, methods] = await Promise.all([
-    supabase.from("refund_requests").select("refund_id,destination_requested_at,destination_method,destination_account_name,destination_account_number,destination_submitted_at").eq("guest_id", user.id),
-    supabase.from("payment_methods").select("payment_method_id,name,type").eq("is_active", true),
+    supabase.from("refund_requests").select("refund_id,status,payout_method,proof_path,destination_requested_at,destination_method,destination_account_name,destination_account_number,destination_submitted_at").eq("guest_id", user.id),
+    supabase.from("payment_methods").select("payment_method_id,name,type,is_active"),
   ]);
   if (destinations.error || methods.error) return NextResponse.json({ message: "Unable to load refund payment details. Please retry." }, { status: 503 });
-  const details = new Map((destinations.data ?? []).map(row => [row.refund_id, row]));
-  return NextResponse.json({ ...data, refunds: (data.refunds ?? []).map((row: { refund_id: string }) => ({ ...row, ...details.get(row.refund_id) })), paymentMethods: (methods.data ?? []).filter(row => row.name.trim().toLowerCase() !== "cash" && row.type.trim().toLowerCase() !== "cash") }, { headers: { "Cache-Control": "private, no-store" } });
+  const details = new Map((destinations.data ?? []).map(({ proof_path, ...row }) => [row.refund_id, { ...row,
+    canViewTransferProof: canViewRefundTransferProof({ ...row, proof_path }, methods.data?.find(method => method.name === row.payout_method)),
+  }]));
+  return NextResponse.json({ ...data, refunds: (data.refunds ?? []).map((row: { refund_id: string }) => ({ ...row, ...details.get(row.refund_id) })), paymentMethods: (methods.data ?? []).filter(row => row.is_active && row.name.trim().toLowerCase() !== "cash" && row.type.trim().toLowerCase() !== "cash") }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {

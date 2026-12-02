@@ -11,7 +11,7 @@ export default function RoomDrawer({ room, now, canOperate, canReserve, canBill,
   useEffect(() => { const c = new AbortController(); fetch(`/api/admin/rooms/${room.room_id}`, { signal: c.signal }).then(async r => { const d = await r.json(); if (!r.ok) throw new Error(d.message); setDetails(d); }).catch(e => { if (e.name !== "AbortError") setError(e.message); }); return () => c.abort(); }, [room.room_id]);
   const current = room.current, bill = details?.bill, upcoming = room.upcoming[0];
   const actions: { action: string; label: string; visible: boolean }[] = [
-    { action: "check_in", label: "Check In", visible: room.status === "vacant" && room.upcoming.some(a => a.reservation.status === "confirmed") },
+    { action: "check_in", label: room.private_swimming_only ? "Check In Private Package" : "Check In", visible: room.status === "vacant" && room.upcoming.some(a => a.reservation.status === "confirmed") },
     { action: "check_out", label: "Check Out", visible: !!current }, { action: "extend", label: "Extend Stay", visible: !!current },
     { action: "ready", label: "Mark as Ready", visible: room.status === "cleaning" }, { action: "cleaning", label: "Mark for Cleaning", visible: room.status === "vacant" },
     { action: "transfer", label: "Transfer Room", visible: !!current }, { action: "charge", label: "Record Additional Charge", visible: !!current },
@@ -24,7 +24,7 @@ export default function RoomDrawer({ room, now, canOperate, canReserve, canBill,
   return <CatalogDialog size="wide" title={`${room.room_number} — ${room.classification.name}`} description={`${room.classification.included_capacity} pax included · ${room.classification.maximum_capacity} pax maximum`} busy={false} onClose={onClose}>
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap gap-2"><RoomBadge indicator={room.status} />{occupancyIndicator(room, now) !== room.status && <RoomBadge indicator={occupancyIndicator(room, now)} />}</div><RoomReadiness room={room} now={now} detailed /></div>
     {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-    {room.private_swimming_only && <p className="mb-4 rounded-xl bg-primary/5 p-3 text-sm text-neutral">Dedicated to the two included Standard rooms in private swimming packages. Public swimming and room-only reservations cannot use this room.</p>}
+    {room.private_swimming_only && <p className="mb-4 rounded-xl bg-primary/5 p-3 text-sm text-neutral">The two included Standard rooms check in together with the private swimming package. Both rooms must be ready.</p>}
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="rounded-xl border border-neutral/10 bg-base/30 p-4"><h3 className="mb-3 font-semibold">{current ? "Guest & reservation details" : "Room condition & readiness"}</h3>{current ? <dl className="space-y-2 text-sm">{[
         ["Guest name", current.guest_name], ["Contact number", current.contact], ["Reservation reference", current.reservation.reference_number], ["Reservation type", current.reservation.commercial_type.replaceAll("_", " ")], ["Occupants", `${current.occupants} pax`],
