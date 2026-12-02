@@ -14,6 +14,20 @@ const preview={reservationId:"reservation",reference:"MV-TEST",verifiedPaid:3000
 async function mount(filename,props,fetcher){const saved=globalThis.fetch;globalThis.fetch=fetcher;const c=document.createElement("div");document.body.append(c);const root=createRoot(c);
   const Component=loadTsModule(filename,{"@/lib/supabase/client":{createClient:()=>({storage:{from:()=>({createSignedUrl:async()=>({data:{signedUrl:"http://localhost/proof"},error:null})})}})}}).default;
   await act(async()=>root.render(createElement(Component,props)));return {c,close:async()=>{await act(async()=>root.unmount());c.remove();globalThis.fetch=saved;}};}
+
+test("guests see a viewing link only for completed online refund transfer proof", async () => {
+  const refund = { refund_id: "online-refund", reservation_id: "booking", reference_number: "MV-ONLINE", amount: 500, request_kind: "cancellation", status: "refunded", requested_at: "2026-12-01T00:00:00Z", canViewTransferProof: true };
+  const h = await mount("components/GuestRefundStatus.tsx", { standalone: true }, async () => Response.json({ refunds: [refund,
+    { ...refund, refund_id: "cash-refund", reference_number: "MV-CASH", canViewTransferProof: false },
+    { ...refund, refund_id: "unverified-refund", reference_number: "MV-PENDING", status: "payout_submitted" },
+  ], eligible: [] }));
+  try {
+    const links = h.c.querySelectorAll('a'); assert.equal(links.length, 1);
+    assert.equal(links[0].textContent, "View transfer proof");
+    assert.equal(links[0].getAttribute("href"), "/api/reservations/refund/proof?refundId=online-refund");
+    assert.equal(links[0].target, "_blank"); assert.equal(links[0].rel, "noopener noreferrer");
+  } finally { await h.close(); }
+});
 test("guest cancellation shows calculated deduction, requires acknowledgement, sends the quote and can reload conflicts",async()=>{
   const calls=[];let fail=true,completed=null;
   const h=await mount("components/CancellationDialog.tsx",{reservationId:"reservation",onClose:()=>{},onCancelled:r=>completed=r},async(url,options)=>{

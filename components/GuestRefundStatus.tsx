@@ -5,7 +5,7 @@ import { refundStatusLabels } from "@/lib/booking/cancellation";
 
 type Refund = { destination_requested_at?: string | null; destination_submitted_at?: string | null; destination_method?: string | null; destination_account_name?: string | null; destination_account_number?: string | null; refund_id: string; reservation_id: string; reference_number: string; amount: number;
   request_kind: "overpayment" | "cancellation"; status: string; requested_at: string;
-  review_reason: string | null; gcash_reference: string | null };
+  review_reason: string | null; gcash_reference: string | null; canViewTransferProof?: boolean };
 type Eligible = { reservation_id: string; reference_number: string; amount: number };
 const currency = (amount: number) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(amount);
 
@@ -118,6 +118,7 @@ export default function GuestRefundStatus({ refreshKey = 0, reservationId, refer
       {refund.review_reason && <p>Review note: {refund.review_reason}</p>}
       {refund.destination_requested_at && ["pending", "reviewed", "approved"].includes(refund.status) && <RefundDestinationReply refund={refund} methods={methods} onSaved={() => setReload(n => n + 1)} />}
       {refund.gcash_reference && <p>Transfer reference: {refund.gcash_reference}</p>}
+      {refund.status === "refunded" && refund.canViewTransferProof && <a href={`/api/reservations/refund/proof?refundId=${encodeURIComponent(refund.refund_id)}`} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-11 items-center font-semibold text-primary underline">View transfer proof</a>}
     </div>)}</div>
   </section>;
 }

@@ -58,6 +58,23 @@ test('public guest edits load without private rates and retain separate adult an
   } finally { await h.close(); }
 });
 
+test("public guests can change adult and child counts while keeping the same total headcount", async () => {
+  let posted;
+  const h = await mount({ loaded: { ...detail, packageRates: null,
+    reservation: { ...detail.reservation, commercial_type: "public_swimming", package_rate_version: null,
+      adult_count: 2, child_count: 1, public_admission_amount: 420, public_pricing_snapshot: { adult_rate: 150, child_rate: 120 } },
+    bill: { total_amount: 620, paid_amount: 0, status: "unpaid" },
+  }, fetcher: async (_url, options) => { posted = JSON.parse(options.body); return Response.json({ success: true, totalAmount: 590 }); } });
+  try {
+    await input(h.c.querySelector('[aria-label="Adults"]'), 1);
+    await input(h.c.querySelector('[aria-label="Children"]'), 2);
+    assert.match(h.c.querySelector('[aria-label="Updated bill preview"]').textContent, /590\.00/);
+    await click(button(h.c, "Save Reservation Changes"));
+    await click(button(document.body, "Confirm changes"));
+    assert.equal(posted.adultCount, 1); assert.equal(posted.childCount, 2); assert.equal(posted.expectedTotal, 590);
+  } finally { await h.close(); }
+});
+
 test("partial-payment edits preview headcount charges and allow reducing/removing every service before saving", async () => {
   let posted; const h = await mount({ fetcher: async (_url, options) => { posted = JSON.parse(options.body); return Response.json({ success: true, totalAmount: 8150 }); } });
   try {

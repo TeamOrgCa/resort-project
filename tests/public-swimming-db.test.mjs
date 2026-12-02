@@ -85,6 +85,8 @@ before(async()=>{
   await db.exec(readFileSync('docs/swimming-guest-manage-migration.sql','utf8'));
   await db.exec(readFileSync('docs/swimming-guest-room-edit-migration.sql','utf8'));
   await db.exec(readFileSync('docs/swimming-guest-room-edit-migration.sql','utf8'));
+  await db.exec(readFileSync('docs/private-swimming-package-check-in-migration.sql','utf8'));
+  await db.exec(readFileSync('docs/private-swimming-package-check-in-migration.sql','utf8'));
   assert.deepEqual(await one('select * from reservations where reservation_id=$1',[existing.reservation_id]),existing);
   assert.deepEqual(await one('select * from room_assignments where assignment_id=$1',[heldAssignment.assignment_id]),heldAssignment);
   assert.equal((await one('select private_swimming_only from physical_rooms where room_id=$1',[heldRoom.room_id])).private_swimming_only,false);
@@ -991,4 +993,82 @@ test('adding a longer room stay can reassign a kept short room without changing 
  const after=await roomEditState(rid),retained=after.assignments.find(a=>a.assignment_id===kept.assignmentId);
  assert.equal(retained.room_id,alternative.room_id);assert.equal(Number(retained.pricing_snapshot.accommodation),Number(c.rate_3_hours));
  assert.equal(after.assignments.find(a=>a.assignment_id!==kept.assignmentId).room_id,before.assignments[0].room_id);
+});
+
+async function privatePackageArrival() {
+  await db.exec("update role_permissions set permissions=array_append(permissions,'room_operations') where role='staff'");
+  const date=await today(),next=addDays(date,1);
+  const r=await one("insert into reservations(reference_number,guest_id,commercial_type,booking_mode,start_datetime,end_datetime,adult_count,child_count,status,payment_deadline_at) values('PRIVATE-ARRIVAL',$1,'private_swimming','whole_day',$2,$3,20,0,'pending',clock_timestamp()+interval '30 minutes') returning *",[id(100),date+'T08:00:00+08:00',next+'T06:00:00+08:00']);
+  await db.query("insert into transactions(reservation_id,total_amount,status) values($1,10000,'unpaid')",[r.reservation_id]);
+  const c=await roomClass(),choice={...roomChoice(c),quantity:1,occupants:2,durationHours:22};
+  const gross=10000+Number(c.rate_12_hours)+10*Number(c.extension_hourly_rate);
+  await db.query('select swimming_finalize_booking($1,$2,$3::jsonb,null,$4,$4)',[r.reservation_id,id(100),JSON.stringify([choice]),gross]);
+  await db.query("insert into payments(reservation_id,amount,status) values($1,$2,'verified')",[r.reservation_id,gross]);
+  await db.query("update reservations set status='confirmed' where reservation_id=$1",[r.reservation_id]);
+  return {r,assignments:(await db.query('select * from room_assignments where reservation_id=$1 order by room_id',[r.reservation_id])).rows};
+}
+const checkRoomArrival=(a,staff=id(1))=>db.query("select room_operate($1,$2,'check_in',$3::jsonb)",[staff,a.room_id,JSON.stringify({assignment_id:a.assignment_id})]);
+const resetArrivalRooms=async()=>db.exec("update physical_rooms set status='vacant' where room_id in(select room_id from room_assignments where reservation_id in(select reservation_id from reservations where reference_number='PRIVATE-ARRIVAL'))");
+
+for(const index of [0,1])test('checking in included room '+(index+1)+' checks in the private package and both included rooms once',async()=>{
+ const {r,assignments}=await privatePackageArrival(),pair=assignments.filter(a=>a.pricing_snapshot.included);
+ const before=await one('select total_amount from transactions where reservation_id=$1',[r.reservation_id]);
+ try {
+  await checkRoomArrival(pair[index]);
+  const reservation=await one('select * from reservations where reservation_id=$1',[r.reservation_id]);
+  const saved=(await db.query('select * from room_assignments where reservation_id=$1',[r.reservation_id])).rows;
+  assert.ok(reservation.checked_in_at);
+  assert.ok(saved.filter(a=>a.pricing_snapshot.included).every(a=>a.state==='occupied'&&Date.parse(a.checked_in_at)===Date.parse(reservation.checked_in_at)));
+  assert.equal(saved.find(a=>!a.pricing_snapshot.included).state,'reserved');
+  const history=(await one("select count(*)::int n from room_activity where reservation_id=$1 and activity_type='check_in'",[r.reservation_id])).n;
+  await checkRoomArrival(pair[1-index]);
+  assert.equal((await one("select count(*)::int n from room_activity where reservation_id=$1 and activity_type='check_in'",[r.reservation_id])).n,history);
+  assert.deepEqual(await one('select total_amount from transactions where reservation_id=$1',[r.reservation_id]),before);
+ } finally { await resetArrivalRooms(); }
+});
+
+test('private package check-in from a paid additional room also checks in both included rooms',async()=>{
+ const {r,assignments}=await privatePackageArrival();
+ try {
+  await checkRoomArrival(assignments.find(a=>!a.pricing_snapshot.included));
+  const saved=(await db.query('select * from room_assignments where reservation_id=$1',[r.reservation_id])).rows;
+  assert.ok(saved.every(a=>a.state==='occupied'));
+  assert.equal(new Set(saved.map(a=>Date.parse(a.checked_in_at))).size,1);
+ } finally { await resetArrivalRooms(); }
+});
+
+test('calendar package check-in includes both Standard rooms and retains their saved stays',async()=>{
+ const {r,assignments}=await privatePackageArrival();
+ try {
+  await db.query('select check_in_reservation($1,$2)',[r.reservation_id,id(1)]);
+  const saved=(await db.query('select * from room_assignments where reservation_id=$1',[r.reservation_id])).rows;
+  assert.ok(saved.filter(a=>a.pricing_snapshot.included).every(a=>a.state==='occupied'));
+  for(const a of saved)assert.deepEqual(a.pricing_snapshot,assignments.find(old=>old.assignment_id===a.assignment_id).pricing_snapshot);
+ } finally { await resetArrivalRooms(); }
+});
+
+test('an unready included room rolls back package arrival and both room check-ins',async()=>{
+ const {r,assignments}=await privatePackageArrival(),pair=assignments.filter(a=>a.pricing_snapshot.included);
+ try {
+  await db.query("update physical_rooms set status='cleaning' where room_id=$1",[pair[1].room_id]);
+  await assert.rejects(()=>checkRoomArrival(pair[0]),e=>e.code==='40001'&&/Both included Standard rooms must be ready/.test(e.message));
+  assert.equal((await one('select checked_in_at from reservations where reservation_id=$1',[r.reservation_id])).checked_in_at,null);
+  assert.ok((await db.query('select state from room_assignments where reservation_id=$1',[r.reservation_id])).rows.every(a=>a.state==='reserved'));
+  assert.equal((await one("select count(*)::int n from room_activity where reservation_id=$1 and activity_type='check_in'",[r.reservation_id])).n,0);
+  await assert.rejects(()=>checkRoomArrival(pair[0],id(2)),e=>e.code==='42501');
+ } finally { await resetArrivalRooms(); }
+});
+
+test('retrying a legacy partial private arrival completes the included pair at the original package check-in time',async()=>{
+ const {r,assignments}=await privatePackageArrival(),pair=assignments.filter(a=>a.pricing_snapshot.included);
+ try {
+  await db.exec('alter table reservations disable trigger zz_private_included_rooms_checkin');
+  await checkRoomArrival(pair[0]);
+  await db.exec('alter table reservations enable trigger zz_private_included_rooms_checkin');
+  const before=await one('select checked_in_at from reservations where reservation_id=$1',[r.reservation_id]);
+  assert.equal((await one('select state from room_assignments where assignment_id=$1',[pair[1].assignment_id])).state,'reserved');
+  await checkRoomArrival(pair[1]);
+  const saved=(await db.query("select * from room_assignments where reservation_id=$1 and pricing_snapshot->>'included'='true'",[r.reservation_id])).rows;
+  assert.ok(saved.every(a=>a.state==='occupied'&&Date.parse(a.checked_in_at)===Date.parse(before.checked_in_at)));
+ } finally {await db.exec('alter table reservations enable trigger zz_private_included_rooms_checkin');await resetArrivalRooms();}
 });
