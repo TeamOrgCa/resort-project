@@ -1,3 +1,4 @@
+import { roomDurationPrice } from "@/lib/rooms/stay-price";
 import type { CustomerRoomCatalog } from "./customer-rooms";
 import { availableRoomCount } from "./customer-rooms";
 import type { RoomClass } from "@/lib/rooms/types";
@@ -47,16 +48,7 @@ export function swimmingRoomPrice(c: RoomClass, start: string, end: string) {
   if (!Number.isFinite(amount) || amount <= 0) throw new Error("Room rates are unavailable. Please refresh.");
   return Math.round(amount * 100) / 100;
 }
-export function swimmingRoomStayPrice(c: RoomClass, hours: number) {
-  if (!Number.isSafeInteger(hours) || hours < 3 || hours > 24) throw new Error("Choose whole room hours within your swimming stay (3 to 24 hours).");
-  const baseHours = hours >= 12 ? 12 : hours >= 8 ? 8 : 3;
-  const rate = c[baseHours === 3 ? "rate_3_hours" : baseHours === 8 ? "rate_8_hours" : "rate_12_hours"];
-  if (rate == null || !Number.isFinite(Number(rate)) || Number(rate) <= 0) throw new Error(`The ${baseHours}-hour room rate is not configured. Please contact the resort.`);
-  const baseRate = Number(rate), extensionHours = Math.max(0, Math.ceil(hours - baseHours)), extensionHourlyRate = Number(c.extension_hourly_rate);
-  if (extensionHours > 0 && (!Number.isFinite(extensionHourlyRate) || extensionHourlyRate <= 0)) throw new Error("The hourly room extension rate is not configured. Please contact the resort.");
-  const extensionCharge = Math.round(extensionHours * (extensionHours > 0 ? extensionHourlyRate : 0) * 100) / 100;
-  return { baseHours, baseRate, extensionHours, extensionHourlyRate, extensionCharge, accommodation: Math.round((baseRate + extensionCharge) * 100) / 100 };
-}
+export const swimmingRoomStayPrice = roomDurationPrice;
 export function swimmingRoomsQuote(catalog: CustomerRoomCatalog, rooms: SwimmingRoomSelection[], start: string, end: string, privateSwimming: boolean, guestCount?: number, savedRooms: SwimmingRoomSelection[] = []) {
   if (rooms.length > 20 || rooms.some(room => !Number.isSafeInteger(room.quantity) || room.quantity < 1) || rooms.reduce((sum, room) => sum + room.quantity, 0) > 20) throw new Error("Choose up to 20 additional rooms.");
   if (guestCount !== undefined && (!Number.isSafeInteger(guestCount) || guestCount < 1 || rooms.reduce((sum, room) => sum + (room.occupants ?? 0) * room.quantity, 0) > guestCount)) throw new Error("Guests across additional rooms cannot exceed the booking's total number of guests. Review your room guest counts.");

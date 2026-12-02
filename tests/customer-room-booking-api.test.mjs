@@ -24,7 +24,7 @@ test("customer room creation requires a customer session and never accepts a cli
   assert.equal(h.calls[0].args.p_input.phone,"+639171234567");assert.equal(h.calls[0].args.p_input.termsPolicyId,id(4));assert.deepEqual(h.policies,["current"]);
 });
 test("room booking input validation rejects missing selections, fractional occupants and malformed totals before mutation",async()=>{
-  const h=harness();for(const patch of [{rooms:[]},{durationHours:8},{eligibleGuests:-1},{rooms:[{...body.rooms[0],occupants:1.5}]},{expectedTotal:"270"},{selectedServices:[{serviceId:id(6),quantity:0}]}])assert.equal((await h.post({...body,...patch})).status,400);
+  const h=harness();for(const patch of [{rooms:[]},{durationHours:2},{durationHours:4.5},{durationHours:25},{durationHours:"8"},{eligibleGuests:-1},{rooms:[{...body.rooms[0],occupants:1.5}]},{expectedTotal:"270"},{selectedServices:[{serviceId:id(6),quantity:0}]}])assert.equal((await h.post({...body,...patch})).status,400);
   assert.equal(h.calls.length,0);
 });
 test("atomic room booking conflicts return a reviewable error without claiming a saved booking",async()=>{

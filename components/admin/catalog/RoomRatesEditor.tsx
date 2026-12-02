@@ -4,7 +4,7 @@ import { useActionConfirmation } from "@/components/ui/use-action-confirmation";
 import { AdminFormSkeleton } from "@/components/admin/AdminSkeletons";
 import type { RoomClass } from "@/lib/rooms/types";
 
-const fields = [["rate_3_hours", "3-hour accommodation (PHP)"], ["rate_8_hours", "8-hour swimming room (PHP)"], ["rate_12_hours", "12-hour accommodation (PHP)"], ["extension_hourly_rate", "Extension per hour (PHP)"], ["additional_guest_rate", "Additional guest per stay (PHP)"]] as const;
+const fields = [["rate_3_hours", "3-hour accommodation (PHP)"], ["rate_8_hours", "8-hour accommodation (PHP)"], ["rate_12_hours", "12-hour accommodation (PHP)"], ["extension_hourly_rate", "Extension per hour (PHP)"], ["additional_guest_rate", "Additional guest per stay (PHP)"]] as const;
 function RateForm({ classification: c, onSaved }: { classification: RoomClass; onSaved: (c: RoomClass) => void }) {
   const [draft, setDraft] = useState(() => Object.fromEntries(fields.map(([k]) => [k, String(c[k] ?? "")])));
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");

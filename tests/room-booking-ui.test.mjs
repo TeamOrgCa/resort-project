@@ -20,6 +20,7 @@ test("room stays reveal durations after date selection and carry available 3-hou
   const [year, monthNumber] = today.split("-").map(Number);
   const month = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 7);
   const selectedWindows = [], navigations = [];
+  let durationOptions;
   globalThis.fetch = async url => url.startsWith("/api/ocular-time-slots") ? Response.json({ slots: [] }) : Response.json({
     rooms: [{room_id:"S01",classification_id:"standard",unavailable:false,blocks:[
       {start_datetime:`${month}-05T00:00:00+08:00`,end_datetime:`${month}-05T10:00:00+08:00`},
@@ -31,7 +32,7 @@ test("room stays reveal durations after date selection and carry available 3-hou
       { start_date: `${month}-05`, end_date: `${month}-06`, start_datetime: `${month}-05T13:00:00+08:00`, end_datetime: `${month}-06T08:00:00+08:00` },
       { start_date: `${month}-07`, end_date: `${month}-07` },
     ],
-    maxBookingDate: `${month}-20`,
+    maxBookingDate: `${month}-20`, durationOptions,
   });
   const Component = loadTsModule("app/booking/page.tsx", {
     "next/link": ({ children, href, ...props }) => createElement("a", { href, ...props }, children),
@@ -140,6 +141,18 @@ test("room stays reveal durations after date selection and carry available 3-hou
     assert.equal(navigations.length, 4);
     Date.now = realNow;
     await act(async () => window.dispatchEvent(new window.Event("focus")));
+
+    durationOptions = [5, 8];
+    await act(async () => window.dispatchEvent(new window.Event("focus")));
+    assert.equal(duration(3), undefined);
+    assert.equal(duration(12), undefined);
+    assert.equal(next().disabled, true, "a duration removed by admin cannot continue");
+    assert.equal(date("05").disabled, true, "calendar requires room availability for an enabled duration");
+    await click(date("08"));
+    await click(duration(5));
+    await click(next());
+    assert.equal(selectedWindows.at(-1)[3].customDurationHours, 5);
+    assert.equal(Date.parse(selectedWindows.at(-1)[2]) - Date.parse(selectedWindows.at(-1)[1]), 5 * 3600000);
 
     await click(host.querySelector('[aria-label="Back to booking options"]'));
     await click(host.querySelector('[aria-labelledby="booking-option-private"]'));

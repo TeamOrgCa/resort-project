@@ -12,6 +12,8 @@ import { previewReservationEdit } from "@/lib/booking/reservation-edit";
 import { isValidGuestCounts, MAX_GUESTS } from "@/lib/booking/guest-count";
 import SwimmingRoomSelection, { useSwimmingRooms } from "@/components/booking/SwimmingRoomSelection";
 import { swimmingRoomsChanged, type SwimmingRoomSelection as RoomSelection } from "@/lib/booking/swimming-rooms";
+import GuestRoomAccommodationEditor from "./GuestRoomAccommodationEditor";
+import type { GuestRoomEditDetail } from "@/lib/booking/guest-room-edit";
 
 const currency = (amount: number) => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(amount);
 const inputClass = "mt-1 min-h-11 w-full min-w-0 rounded-lg border border-neutral/20 bg-white px-3 py-2 text-[16px] text-black disabled:bg-neutral/5 disabled:text-neutral/60 focus:outline-none focus:ring-2 focus:ring-primary";
@@ -20,6 +22,7 @@ export default function GuestBookingEditor({ reservationId, onSaved, onBusyChang
   reservationId: string; onSaved: (result: GuestEditResult) => void; onBusyChange: (busy: boolean) => void;
 }) {
   const [detail, setDetail] = useState<GuestEditDetail | null>(null);
+  const [roomDetail, setRoomDetail] = useState<GuestRoomEditDetail | null>(null);
   const [unitId, setUnitId] = useState<string | null | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
   const [counts, setCounts] = useState({ adultCount: 1, childCount: 0 });
@@ -31,10 +34,12 @@ export default function GuestBookingEditor({ reservationId, onSaved, onBusyChang
   const saving = useRef(false);
   const endpoint = `/api/reservations/edit?reservationId=${encodeURIComponent(reservationId)}`;
   useEffect(() => {
+    setLoading(true); setRoomDetail(null); setDetail(null);
     const controller = new AbortController();
     fetch(endpoint, { cache: "no-store", signal: controller.signal }).then(async response => {
       const data = await response.json(); if (!response.ok) throw new Error(data.message ?? "Unable to load your booking.");
       if (controller.signal.aborted) return;
+      if (data.roomAccommodation) { setRoomDetail(data as GuestRoomEditDetail); return; }
       const publicAdmission = data.reservation?.commercial_type === "public_swimming" && !data.reservation.room_pricing;
       if (!data.reservation || !data.bill || !Array.isArray(data.services) || !Array.isArray(data.catalogServices) || !publicAdmission && !data.packageRates) throw new Error("Booking details are incomplete. Please retry.");
       const next = data as GuestEditDetail;
@@ -52,6 +57,7 @@ export default function GuestBookingEditor({ reservationId, onSaved, onBusyChang
     detail?.reservation.commercial_type !== "public_swimming", counts.adultCount + counts.childCount,
     detail?.canChangeRooms ? { reservationId, savedRooms: detail.additionalRooms ?? [] } : undefined);
   if (loading) return <LoadingState title="Loading your booking and payment records..." description="Checking your guests, services and remaining balance." />;
+  if (roomDetail) return <GuestRoomAccommodationEditor key={reservationId} initialDetail={roomDetail} reservationId={reservationId} onSaved={onSaved} onBusyChange={onBusyChange} />;
   if (!detail) return <div><p role="alert" className="rounded-xl border-2 border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</p><button type="button" onClick={refresh} className="mt-3 min-h-11 rounded-lg border px-4 py-2">Retry booking details</button></div>;
   const r = detail.reservation;
   const isReservation = r.status?.toLowerCase() === "confirmed";

@@ -1,6 +1,7 @@
 import { isValidManilaDate, manilaDateKey } from "./manila-date";
+import { isRoomDuration } from "./room-durations";
 
-export type RoomDurationHours = 3 | 12;
+export type RoomDurationHours = number;
 
 export const ROOM_BOOKING_LEAD_MINUTES = 60;
 export const ROOM_CHECK_IN_TIMES = Array.from({ length: 48 }, (_, index) =>
@@ -19,7 +20,7 @@ export function isRoomBookingStartAllowed(start: string | Date, now = Date.now()
 }
 
 export function buildRoomStayWindow(date: string, startTime: string, duration: RoomDurationHours) {
-  if (!isValidManilaDate(date) || !/^([01]\d|2[0-3]):(00|30)$/.test(startTime) || (duration !== 3 && duration !== 12)) return null;
+  if (!isValidManilaDate(date) || !/^([01]\d|2[0-3]):(00|30)$/.test(startTime) || !isRoomDuration(duration)) return null;
   const start = new Date(`${date}T${startTime}:00+08:00`);
   const end = new Date(start.getTime() + duration * 3_600_000);
   return {

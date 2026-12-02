@@ -91,6 +91,9 @@ before(async()=>{
   assert.deepEqual(await one('select * from room_assignments where assignment_id=$1',[heldAssignment.assignment_id]),heldAssignment);
   assert.equal((await one('select private_swimming_only from physical_rooms where room_id=$1',[heldRoom.room_id])).private_swimming_only,false);
   assert.equal((await one('select count(*)::int n from physical_rooms where private_swimming_only')).n,2);
+  await db.exec(readFileSync('docs/room-booking-durations-migration.sql','utf8'));
+  await db.exec(readFileSync('docs/room-guest-edit-migration.sql','utf8'));
+  await db.exec(readFileSync('docs/room-guest-edit-migration.sql','utf8'));
   // Simulate the already-deployed allocator, then apply the formatting fix twice.
   const allocator=(await one("select pg_get_functiondef('public.swimming_allocate_rooms(uuid,uuid,jsonb,boolean)'::regprocedure) body")).body;
   await db.exec(allocator.replace('trim_scale(hours)::text','hours'));
