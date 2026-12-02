@@ -167,3 +167,34 @@ test("admin edit access reaches reservation validation and maintenance actions r
  const {id}=await row("select public.create_maintenance_block('Pool repairs','Scheduled repairs',current_date+20,current_date+21) id");
  assert.equal((await row("select created_by from public.maintenance_blocks where block_id=$1",[id])).created_by,admin);
 });
+
+async function cancellationType(type) {
+ await db.exec("update role_permissions set permissions=array(select distinct p from unnest(permissions||array['cancel_reservation']) p) where role='staff'");
+ await db.exec("alter table reservations add column if not exists commercial_type text default 'private_swimming',add column if not exists room_pricing boolean default false");
+ await db.exec(readFileSync('docs/public-swimming-refunds-migration.sql','utf8'));
+ await db.query('update reservations set commercial_type=$1,room_pricing=$2 where reservation_id=$3',[type,type==='room_accommodation',reservation]);
+}
+for(const type of ['private_swimming','public_swimming','room_accommodation'])for(const [label,user] of [['admin',admin],['staff',manager]])for(const initiator of ['guest','resort'])test(label+' can cancel '+type+' for '+initiator+' reasons through the reviewed refund workflow',async()=>{
+ await cancellationType(type);await actor(user);
+ const {data:preview}=await row("select get_cancellation_preview($1,$2) data",[reservation,initiator]);
+ assert.equal(preview.allowed,true);
+ const {data:result}=await row("select cancel_reservation_evaluated($1,'Documented cancellation reason',$2,$3) data",[reservation,initiator,preview.quote]);
+ assert.equal((await row('select status from reservations where reservation_id=$1',[reservation])).status,'cancelled');
+ assert.equal((await row('select cancelled_by from reservations where reservation_id=$1',[reservation])).cancelled_by,user);
+ assert.ok(result.refundId);
+ const refund=await row('select status,amount from refund_requests where refund_id=$1',[result.refundId]);
+ assert.equal(refund.status,'pending');assert.equal(Number(refund.amount),initiator==='resort'?3000:2400);
+ assert.equal((await row("select count(*)::int n from audit_logs where action='Cancelled reservation with refund evaluation'")).n,1);
+});
+
+for(const type of ['private_swimming','public_swimming','room_accommodation'])test('checked-in '+type+' cannot be cancelled by admin or staff',async()=>{
+ await cancellationType(type);await actor(admin);
+ await db.query('update reservations set checked_in_at=clock_timestamp() where reservation_id=$1',[reservation]);
+ for(const user of [admin,manager]){
+  await actor(user);
+  const {data:preview}=await row("select get_cancellation_preview($1,'guest') data",[reservation]);
+  assert.equal(preview.allowed,false);
+  await assert.rejects(()=>db.query("select cancel_reservation_evaluated($1,'Guest asked to cancel after arrival','guest',$2)",[reservation,preview.quote]),e=>e.code==='40001');
+ }
+ assert.equal((await row('select status from reservations where reservation_id=$1',[reservation])).status,'confirmed');
+});

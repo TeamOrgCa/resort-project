@@ -8,6 +8,7 @@ import { guestEditRestriction, parseGuestBookingEdit, type GuestEditDetail } fro
 import { createNotifications, NOTIFICATION_AUDIENCES } from "@/lib/notifications";
 import { emailUpdatedBillingStatement } from "@/lib/server/billing-email";
 import { swimmingRoomsQuote, swimmingRoomsChanged } from "@/lib/booking/swimming-rooms";
+import { GET as getRoomEdit, POST as postRoomEdit } from "@/app/api/reservations/rooms/edit/route";
 
 async function ownedDetail(request: Request) {
   const id = new URL(request.url).searchParams.get("reservationId") ?? "";
@@ -15,9 +16,10 @@ async function ownedDetail(request: Request) {
   const client = await createClient();
   const { data: { user }, error } = await client.auth.getUser();
   if (error || !user) return { error: NextResponse.json({ message: "Sign in to edit your booking." }, { status: 401 }) };
-  const owner = await client.from("reservations").select("reservation_id").eq("reservation_id", id).eq("guest_id", user.id).maybeSingle();
+  const owner = await client.from("reservations").select("reservation_id,commercial_type,room_pricing").eq("reservation_id", id).eq("guest_id", user.id).maybeSingle();
   if (owner.error) return { error: NextResponse.json({ message: "Unable to verify your booking. Please retry." }, { status: 503 }) };
   if (!owner.data) return { error: NextResponse.json({ message: "Booking not found for this account." }, { status: 403 }) };
+  if (owner.data.room_pricing || owner.data.commercial_type === "room_accommodation") return { roomAccommodation: true as const };
   const loaded = await loadReservationEditor(id, { allowSwimmingRooms: true });
   if (!loaded || loaded.reservation.guest_id !== user.id) return { error: NextResponse.json({ message: "Booking not found." }, { status: 404 }) };
   const refunds = await createAdminClient().from("refund_requests").select("refund_id").eq("reservation_id", id).in("status", ["pending", "reviewed", "approved", "payout_submitted"]).limit(1);
@@ -39,16 +41,19 @@ export async function GET(request: Request) {
   try {
     const result = await ownedDetail(request);
     if (result.error) return result.error;
+    if (result.roomAccommodation) return getRoomEdit(request);
     return NextResponse.json(result.detail, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return NextResponse.json({ message: error instanceof Error ? error.message : "Unable to load this booking." }, { status: 503 }); }
 }
 
 export async function POST(request: Request) {
-  const edit = parseGuestBookingEdit(await request.json().catch(() => null));
-  if (!edit) return NextResponse.json({ message: "Enter valid guest counts and service quantities, then review the total." }, { status: 400 });
+  const input = await request.json().catch(() => null);
   try {
     const result = await ownedDetail(request);
     if (result.error) return result.error;
+    if (result.roomAccommodation) return postRoomEdit(new Request(request.url, { method: "POST", headers: request.headers, body: JSON.stringify(input) }));
+    const edit = parseGuestBookingEdit(input);
+    if (!edit) return NextResponse.json({ message: "Enter valid guest counts and service quantities, then review the total." }, { status: 400 });
     const { detail, loaded, user, id } = result;
     if (edit.version !== detail.version) return NextResponse.json({ message: "This booking changed. Reload it before saving." }, { status: 409 });
     const restriction = guestEditRestriction(detail, edit);

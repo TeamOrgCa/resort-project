@@ -7,11 +7,12 @@ export function buildBookingCostSummary(draft: BookingDraft) {
   const tax = Number(draft.tax || 0);
   const servicesTotal = draft.services.reduce((sum, service) => sum + Number(service.price || 0) * (service.quantity ?? 1), 0);
   const roomsTotal = draft.commercialType === "room_accommodation" ? 0 : (draft.swimmingRooms ?? []).reduce((sum, r) => sum + Number(r.unitPrice || 0) * r.quantity, 0);
+  const extensionCharge = draft.commercialType === "room_accommodation" ? (draft.roomSelections ?? []).reduce((sum, room) => sum + Number(room.extensionCharge ?? 0), 0) : 0;
   const savedDiscount = draft.discountAmount !== undefined && draft.discountKind !== undefined ? { amount: draft.discountAmount, kind: draft.discountKind } : null;
   if (draft.commercialType === "public_swimming") {
     const admission = Number(draft.roomPrice || 0);
     const discount = savedDiscount ?? calculateBookingDiscount(admission, Math.max(1, draft.adultCount + draft.childCount), draft.eligibleGuests ?? 0, draft.promo);
-    return { total, tax, servicesTotal, roomsTotal, discountAmount: draft.discountAmount ?? discount.amount, discountKind: draft.discountKind ?? discount.kind,
+    return { total, tax, servicesTotal, roomsTotal, extensionCharge, discountAmount: draft.discountAmount ?? discount.amount, discountKind: draft.discountKind ?? discount.kind,
       promoCode: (draft.discountKind ?? discount.kind) === "promo" ? draft.promo?.code ?? null : null,
       subtotal: admission + servicesTotal + roomsTotal, packageCharge: admission, packageLabel: "Public swimming admission", extraGuestCharge: 0, extraGuests: null, includedGuests: null };
   }
@@ -20,9 +21,9 @@ export function buildBookingCostSummary(draft: BookingDraft) {
     const accommodation = rooms.reduce((sum, r) => sum + Number(r.accommodation ?? 0), 0);
     const extraGuestCharge = rooms.reduce((sum, r) => sum + Number(r.additionalGuestCharge ?? 0), 0);
     const discount = savedDiscount ?? calculateBookingDiscount(accommodation, Math.max(1, draft.adultCount + draft.childCount), draft.eligibleGuests ?? 0, draft.promo);
-    return { total, tax, servicesTotal, roomsTotal, discountAmount: draft.discountAmount ?? discount.amount, discountKind: draft.discountKind ?? discount.kind,
+    return { total, tax, servicesTotal, roomsTotal, extensionCharge, discountAmount: draft.discountAmount ?? discount.amount, discountKind: draft.discountKind ?? discount.kind,
       promoCode: (draft.discountKind ?? discount.kind) === "promo" ? draft.promo?.code ?? null : null,
-      subtotal: accommodation + extraGuestCharge + servicesTotal, packageCharge: accommodation, packageLabel: "Room accommodation",
+      subtotal: accommodation + extensionCharge + extraGuestCharge + servicesTotal, packageCharge: accommodation, packageLabel: "Room accommodation",
       extraGuestCharge, extraGuests: rooms.reduce((sum, r) => sum + Math.max(0, r.occupants - (r.includedCapacity ?? r.occupants)), 0), includedGuests: null };
   }
   const packageRate = Number(draft.roomPrice || 0);
@@ -49,6 +50,7 @@ export function buildBookingCostSummary(draft: BookingDraft) {
     tax,
     servicesTotal,
     roomsTotal,
+    extensionCharge,
     discountAmount,
     discountKind,
     promoCode: discountKind === "promo" ? draft.promo?.code ?? draft.promoCode ?? null : null,

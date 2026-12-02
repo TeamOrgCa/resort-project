@@ -13,9 +13,9 @@ const inventory={classifications:classes,services:[{service_id:"table",name:"Ext
 async function change(el,value){assert.ok(el);await act(async()=>{const proto=el.tagName==="SELECT"?window.HTMLSelectElement.prototype:window.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,"value").set.call(el,String(value));el.dispatchEvent(new window.Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}));});}
 const button=(c,text)=>[...c.querySelectorAll("button")].find(b=>b.textContent.trim()===text);
 const click=el=>act(async()=>{assert.ok(el);assert.equal(el.disabled,false);el.click();});
-async function mount(patch={}){
+async function mount(patch={},catalog=inventory){
   const original=globalThis.fetch,calls=[],routes=[];
-  globalThis.fetch=async(url,options)=>{calls.push({url,options});return Response.json(url==="/api/promos/quote"?{promo:{code:"ROOM20",discount_type:"percent",discount_value:20}}:{success:true,...inventory});};
+  globalThis.fetch=async(url,options)=>{calls.push({url,options});return Response.json(url==="/api/promos/quote"?{promo:{code:"ROOM20",discount_type:"percent",discount_value:20}}:{success:true,...catalog});};
   const start=new Date(Math.ceil((Date.now()+86400000)/1800000)*1800000).toISOString(),end=new Date(Date.parse(start)+3*3600000).toISOString();
   const store=create(set=>({bookingDraft:{commercialType:"room_accommodation",firstName:"",lastName:"",phone:"",email:"",address:"",services:[],roomSelections:[],eligibleGuests:0,specialRequests:"",startDatetime:start,endDatetime:end,...patch},setBookingDraft:d=>set(s=>({bookingDraft:{...s.bookingDraft,...d}}))}));
   const Component=loadTsModule("components/booking/RoomBookingForm.tsx",{
@@ -45,4 +45,25 @@ test("customer room details prefill contacts, allow multiple rooms and services,
 });
 test("returning to a saved room form preserves the booking instead of creating another reservation",async()=>{
   const h=await mount({reservationId:"saved",reservationReference:"RM-SAVED"});try{assert.equal(h.c.querySelector("form"),null);assert.match(h.c.textContent,/already saved as RM-SAVED/);assert.equal([...h.c.querySelectorAll("a")].find(a=>/View saved booking details/.test(a.textContent)).getAttribute("href"),"/booking/details");}finally{await h.close();}
+});
+
+test("configured five-hour stays show extensions separately and retain the correct discounted bill for review",async()=>{
+ const start=new Date(Math.ceil((Date.now()+86400000)/1800000)*1800000).toISOString();
+ const h=await mount({startDatetime:start,endDatetime:new Date(Date.parse(start)+5*3600000).toISOString()},{...inventory,durationOptions:[5],classifications:classes.map(c=>({...c,extension_hourly_rate:150}))});
+ try{
+  await change(h.c.querySelector('[aria-label="PWD / senior guests"]'),1);
+  assert.match(h.c.querySelector('[data-booking-guide="guest-summary"]').textContent,/Room extensions/);
+  await click(button(h.c,"Continue to Full Booking Details"));
+  const d=h.store.getState().bookingDraft;
+  assert.equal(d.subtotal,600);assert.equal(d.discountAmount,60);assert.equal(d.total,540);
+  assert.equal(d.roomSelections[0].extensionCharge,300);
+  const {buildBookingCostSummary}=loadTsModule("lib/booking/summary.ts");
+  const summary=buildBookingCostSummary(d);assert.equal(summary.subtotal,600);assert.equal(summary.extensionCharge,300);assert.equal(summary.packageCharge,300);
+ }finally{await h.close();}
+});
+test("a stay duration removed from the catalog cannot continue from a stale form",async()=>{
+ const h=await mount({}, {...inventory,durationOptions:[8,12]});try{
+  assert.equal(button(h.c,"Continue to Full Booking Details").disabled,true);
+  assert.match(h.c.textContent,/duration is no longer offered/);
+ }finally{await h.close();}
 });
