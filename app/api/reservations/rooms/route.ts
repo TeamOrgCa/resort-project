@@ -1,3 +1,4 @@
+import { isRoomDuration } from "@/lib/booking/room-durations";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -18,7 +19,7 @@ export async function POST(request: Request) {
     const first = normalizePersonName(body?.firstName), last = normalizePersonName(body?.lastName), phone = normalizePhilippineMobile(body?.phone);
     const address = typeof body?.address === "string" && body.address.length <= 1000 ? validatePhilippineAddress(parsePhilippineAddress(body.address)) : null;
     if (!body || !uuidPattern.test(body.requestId ?? "") || !first || !last || !phone || !address?.value || !selectedServices ||
-      !Array.isArray(body.rooms) || body.rooms.length < 1 || body.rooms.length > 20 || ![3, 12].includes(body.durationHours) ||
+      !Array.isArray(body.rooms) || body.rooms.length < 1 || body.rooms.length > 20 || !isRoomDuration(body.durationHours) ||
       !Number.isSafeInteger(body.eligibleGuests) || body.eligibleGuests < 0 || body.eligibleGuests > 30 ||
       !body.rooms.every((r: { classificationId: string; occupants: number; pricingVersion: number }) => r && uuidPattern.test(r.classificationId ?? "") && Number.isSafeInteger(r.occupants) && r.occupants >= 1 && r.occupants <= 100 && Number.isSafeInteger(r.pricingVersion) && r.pricingVersion >= 1) ||
       typeof body.startDatetime !== "string" || typeof body.endDatetime !== "string" || !Number.isFinite(Date.parse(body.startDatetime)) || !Number.isFinite(Date.parse(body.endDatetime)) ||

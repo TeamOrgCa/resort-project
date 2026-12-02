@@ -1,4 +1,5 @@
 "use client";
+import { catalogRoomDurations, DEFAULT_ROOM_DURATIONS } from "@/lib/booking/room-durations";
 
 import { SWIMMING_MODE_LABELS, type PrivateSwimmingCalendarSession } from "@/lib/booking/swimming-sessions";
 import ConfirmationDialog from "@/components/ui/ConfirmationDialog";
@@ -89,6 +90,7 @@ export default function Booking() {
   const [ocularAuthChecking, setOcularAuthChecking] = useState(false);
   const ocularAuthCheckingRef = useRef(false);
   const [ocularToast, setOcularToast] = useState<{ message: string } | null>(null);
+  const [roomDurations, setRoomDurations] = useState<number[]>(DEFAULT_ROOM_DURATIONS);
   const [roomInventory, setRoomInventory] = useState<CustomerRoomInventory[]>([]);
   const [swimmingSessions, setSwimmingSessions] = useState<PrivateSwimmingCalendarSession[]>([]);
   const [reservedWindows, setReservedWindows] = useState<ReservedWindow[]>([]);
@@ -151,13 +153,14 @@ export default function Booking() {
       try {
         const response = await fetch(isRoomBooking ? `/api/booking/rooms?month=${month}` : `/api/booking/availability?month=${month}`, { cache: "no-store" });
         if (!response.ok) throw new Error("Availability request failed.");
-        const result = (await response.json()) as { reservations?: ReservedWindow[]; blockedDates?: MaintenanceWindow[]; rooms?: CustomerRoomInventory[]; maxBookingDate?: string; swimmingSessions?: PrivateSwimmingCalendarSession[] };
+        const result = (await response.json()) as { reservations?: ReservedWindow[]; blockedDates?: MaintenanceWindow[]; rooms?: CustomerRoomInventory[]; durationOptions?: number[]; maxBookingDate?: string; swimmingSessions?: PrivateSwimmingCalendarSession[] };
         if (!active || currentRequest !== requestId) return;
         setMaxBookingDate(result.maxBookingDate ?? maximumBookingDate(DEFAULT_ADVANCE_BOOKING_DAYS));
         setReservedWindows(result.reservations ?? []);
         setSwimmingSessions(result.swimmingSessions ?? []);
         setBlockedDateRanges(result.blockedDates ?? []);
         setRoomInventory(result.rooms ?? []);
+        setRoomDurations(catalogRoomDurations(result.durationOptions));
         setAvailabilityError(false);
       } catch {
         if (active && currentRequest === requestId) setAvailabilityError(true);
@@ -186,7 +189,7 @@ export default function Booking() {
       return;
     }
     if (isRoomBooking && !selectedRoomSlot) {
-      setStayError("Please select a 3-hour or 12-hour room stay and an available check-in time.");
+      setStayError("Please select an available room duration and an available check-in time.");
       return;
     }
     const advanceIssue = advanceBookingIssue(toDateKey(selectedStayDate), maxBookingDate);
@@ -309,11 +312,11 @@ export default function Booking() {
     return null;
   };
   const availableRoomSlots = isRoomBooking && selectedStayDate
-    ? { 3: firstRoomTimeSlot(selectedStayDate, 3), 12: firstRoomTimeSlot(selectedStayDate, 12) }
+    ? Object.fromEntries(roomDurations.map(duration => [duration, firstRoomTimeSlot(selectedStayDate, duration)]))
     : null;
   const roomWindow = isRoomBooking && selectedStayDate && roomDurationHours
     ? buildRoomStayWindow(toDateKey(selectedStayDate), customStartTime, roomDurationHours) : null;
-  const selectedRoomSlot = roomWindow && roomSlotAvailable(roomWindow) ? roomWindow : null;
+  const selectedRoomSlot = roomWindow && roomDurationHours !== null && roomDurations.includes(roomDurationHours) && roomSlotAvailable(roomWindow) ? roomWindow : null;
   const selectRoomTimeSlot = (duration: RoomDurationHours, slot: NonNullable<ReturnType<typeof buildRoomStayWindow>>) => {
     setRoomDurationHours(duration);
     setCustomStartTime(slot.startTime);
@@ -338,7 +341,7 @@ export default function Booking() {
 
   const isDateBooked = (date: Date) => {
     if (advanceBookingIssue(toDateKey(date), maxBookingDate)) return true;
-    if (isRoomBooking) return !firstRoomTimeSlot(date, 3);
+    if (isRoomBooking) return !roomDurations.some(duration => firstRoomTimeSlot(date, duration));
     if (bookingMode !== "custom") return !packageAvailable(date, bookingMode, wholeDayVariant);
     const { day, night, whole } = dateAvailability(date);
     return !day && !night && !whole;
@@ -902,7 +905,7 @@ export default function Booking() {
                         </button>
                       );
                     } else if (isRoomBooking) {
-                      const isBooked = !firstRoomTimeSlot(date, 3);
+                      const isBooked = !roomDurations.some(duration => firstRoomTimeSlot(date, duration));
                       const isMaintenance = blockedDateRanges.some(block => !block.start_datetime && !block.end_datetime && block.start_date <= toDateKey(date) && block.end_date >= toDateKey(date));
                       const label = isPast ? "Past date" : advanceBookingIssue(toDateKey(date), maxBookingDate)
                         ?? (isMaintenance ? "Closed for maintenance" : isBooked ? "No available room check-in times" : "Room check-in available");
@@ -1001,7 +1004,7 @@ export default function Booking() {
                     <h3 className="text-xl font-semibold text-neutral mb-2">Select Check-in Time Slot</h3>
                     <p className="text-sm text-neutral/70 mb-4">Choose your stay duration for {formatManilaDate(selectedStayDate)}.</p>
                     <div className="grid grid-cols-2 gap-3">
-                      {([3, 12] as const).map(duration => (
+                      {roomDurations.map(duration => (
                         <button
                           key={duration}
                           type="button"
@@ -1010,7 +1013,7 @@ export default function Booking() {
                           onClick={() => {
                             const slot = (roomWindow && buildRoomStayWindow(toDateKey(selectedStayDate), customStartTime, duration)) ?? availableRoomSlots[duration];
                             if (slot && roomSlotAvailable(slot)) selectRoomTimeSlot(duration, slot);
-                            else if (availableRoomSlots[duration]) selectRoomTimeSlot(duration, availableRoomSlots[duration]);
+                            else { const available = availableRoomSlots[duration]; if (available) selectRoomTimeSlot(duration, available); }
                           }}
                           className={`rounded-xl border px-4 py-4 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-40 ${roomDurationHours === duration ? "border-primary bg-primary/10" : "border-neutral/20 hover:border-primary"}`}
                         >
@@ -1043,10 +1046,10 @@ export default function Booking() {
                           })}
                         </select>
                         {roomWindow && <p className="mt-3 text-sm text-neutral/70" aria-live="polite">Check-out: {formatSummaryDate(roomWindow.endDatetime)}</p>}
-                        {!availabilityLoading && !availabilityError && !selectedRoomSlot && <p role="alert" className="mt-2 text-sm text-amber-800">{!roomWindow ? "Choose a check-in time." : !isRoomBookingStartAllowed(roomWindow.startDatetime, now) ? ROOM_BOOKING_LEAD_MESSAGE : "This stay overlaps a reservation or maintenance. Choose another check-in time."}</p>}
+                        {!availabilityLoading && !availabilityError && !selectedRoomSlot && <p role="alert" className="mt-2 text-sm text-amber-800">{!roomWindow ? "Choose a check-in time." : !roomDurations.includes(roomDurationHours!) ? "This duration is no longer offered. Choose another room duration." : !isRoomBookingStartAllowed(roomWindow.startDatetime, now) ? ROOM_BOOKING_LEAD_MESSAGE : "This stay overlaps a reservation or maintenance. Choose another check-in time."}</p>}
                       </div>
                     )}
-                    <p id="room-check-in-help" className="mt-3 text-sm text-neutral/60">Choose check-in in 30-minute intervals, at least one hour in advance, subject to availability. Check-out is 3 or 12 hours later and may fall on the next day. Times are in Philippine time.</p>
+                    <p id="room-check-in-help" className="mt-3 text-sm text-neutral/60">Choose check-in in 30-minute intervals, at least one hour in advance, subject to availability. Check-out follows your selected duration and may fall on the next day. Times are in Philippine time.</p>
                   </div>
                 )}
 
@@ -1114,7 +1117,7 @@ export default function Booking() {
                         <div>
                           <label className="text-sm text-neutral/70">{isRoomBooking ? "Stay duration" : "Mode"}</label>
                           <p className="text-lg font-semibold text-neutral">
-                            {isRoomBooking ? roomDurationHours ? `${roomDurationHours} hours` : "Select 3 or 12 hours" : bookingMode === "whole_day"
+                            {isRoomBooking ? roomDurationHours ? `${roomDurationHours} hours` : "Select a room duration" : bookingMode === "whole_day"
                               ? wholeDayVariant === "day_to_night" ? "Whole Day – Daytime" : "Whole Day – Overnight"
                               : bookingMode.charAt(0).toUpperCase() + bookingMode.slice(1)}
                           </p>
