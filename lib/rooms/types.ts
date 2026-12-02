@@ -1,4 +1,5 @@
 export type RoomStatus = "vacant" | "occupied" | "cleaning" | "maintenance";
+export type AssignableReservation = { reservation_id: string; reference_number: string; guest_name: string; commercial_type: string; status: string; start_datetime: string; end_datetime: string };
 export type RoomIndicator = RoomStatus | "expiring" | "overdue";
 export type RoomClass = {
   classification_id: string; name: string; code: string; included_capacity: number; maximum_capacity: number;

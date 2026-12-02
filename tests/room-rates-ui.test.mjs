@@ -79,6 +79,8 @@ test("walk-in duration, extension and non-stacking discount preview match the co
     posts.push(JSON.parse(options.body));return Response.json({success:true,result:{reference_number:"RM-TEST"}});
   });
   try{
+    assert.equal(field("Room"),undefined);
+    assert.match(h.container.textContent,/Selected room/);
     assert.match(field("Accommodation duration").textContent,/3 hours.*300\.00.*12 hours.*900\.00/);
     await change(field("Accommodation duration"),12); await change(field("Additional extension hours"),2);
     await change(field("Occupants"),2);await change(field("Verified PWD / senior"),1);
@@ -91,7 +93,7 @@ test("walk-in duration, extension and non-stacking discount preview match the co
     await act(async()=>document.querySelector("form").dispatchEvent(new window.Event("submit",{bubbles:true,cancelable:true})));
     assert.equal(posts.length,0); // Reviewing never creates a booking.
     await click(button("Create reservation"));
-    assert.equal(posts.length,1); const input=posts[0].input;
+    assert.equal(posts.length,1); assert.equal(posts[0].roomId,room.room_id); const input=posts[0].input;
     assert.equal(input.duration_hours,12);assert.equal(input.extension_hours,2);assert.equal(input.pricing_version,4);
     assert.equal(input.expected_total,1020);assert.equal(input.eligible_guests,1);assert.equal(input.promo_code,"ROOM20");
     assert.equal(Date.parse(input.ends_at)-Date.parse(input.starts_at),14*3600000);assert.equal(saved.length,1);
@@ -187,5 +189,39 @@ test('included private rooms present one package check-in without separate occup
    assert.equal(submitted.input.assignment_id,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
    assert.equal(submitted.input.occupants,included?undefined:2);
   } finally {await h.close();}
+ }
+});
+
+test('assigning a selected room uses an existing reservation dropdown and submits its reference after confirmation',async()=>{
+ const requests=[];
+ const reservation={reservation_id:'reservation',reference_number:'MV-EXISTING',guest_name:'Maria Guest',commercial_type:'private_swimming',status:'confirmed',start_datetime:'2030-01-01T00:00:00Z',end_datetime:'2030-01-01T08:00:00Z'};
+ const h=await mount('components/admin/rooms/RoomActionDialog.tsx',{action:'assign',rooms:[room],classifications:[c],initialRoomId:room.room_id,now:Date.now(),onClose(){},onSaved(){}},async(url,options)=>{
+  if(options?.method==='POST'){requests.push(JSON.parse(options.body));return Response.json({success:true,result:{}});}
+  assert.equal(url,`/api/admin/rooms/reservations?roomId=${room.room_id}`);return Response.json({reservations:[reservation]});
+ });
+ try{
+  assert.match(h.container.textContent,/Selected room/);
+  assert.equal(field('Room'),undefined);
+  assert.equal(h.container.querySelector('input[name="reference"]'),null);
+  const select=field('Existing reservation');assert.equal(select.tagName,'SELECT');
+  assert.match(select.textContent,/MV-EXISTING.*Maria Guest/);
+  assert.equal(button('Review & Confirm').disabled,true);
+  await change(select,'MV-EXISTING');await click(button('Review & Confirm'));
+  assert.equal(requests.length,0);await click(button('Save action'));
+  assert.equal(requests[0].roomId,room.room_id);assert.equal(requests[0].input.reference,'MV-EXISTING');
+ }finally{await h.close();}
+});
+
+test('assignment blocks empty or failed reservation lists and supports retry',async()=>{
+ for(const empty of [true,false]){
+  let attempts=0;
+  const h=await mount('components/admin/rooms/RoomActionDialog.tsx',{action:'assign',rooms:[room],classifications:[c],initialRoomId:room.room_id,now:Date.now(),onClose(){},onSaved(){}},async()=>{
+   attempts++;return empty||attempts>1?Response.json({reservations:[]}):Response.json({message:'Unable to load existing reservations.'},{status:503});
+  });
+  try{
+   assert.equal(button('Review & Confirm').disabled,true);
+   if(!empty){assert.match(h.container.textContent,/Unable to load existing reservations/);await click(button('Retry reservations'));assert.equal(attempts,2);}
+   assert.match(h.container.textContent,/No eligible existing reservations/);
+  }finally{await h.close();}
  }
 });
