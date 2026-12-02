@@ -934,6 +934,7 @@ function PaymentContent() {
                     <p className="text-sm font-semibold text-neutral mb-2">Booking Charges</p>
                     <div className="flex justify-between text-sm mb-1"><span className="text-neutral/70">{costSummary.packageLabel}</span><span className="whitespace-nowrap text-neutral">₱{costSummary.packageCharge.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                     <div className="flex justify-between text-sm mb-1"><span className="text-neutral/70">Guests</span><span className="text-neutral">{adultCount + childCount} guests</span></div>
+                    {costSummary.extensionCharge > 0 && <div className="flex justify-between gap-3 text-sm"><span>Room extensions</span><span className="font-semibold">₱{costSummary.extensionCharge.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>}
                     {costSummary.extraGuestCharge > 0 && <div className="flex justify-between text-sm"><span className="text-neutral/70">Extra guests ({costSummary.extraGuests})</span><span className="whitespace-nowrap text-neutral">₱{costSummary.extraGuestCharge.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>}
                   </div>}
 

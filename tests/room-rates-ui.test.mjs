@@ -155,7 +155,7 @@ test("Business Catalog publishes room prices with the loaded version and reflect
     const body=JSON.parse(options.body);posts.push(body);return Response.json({classification:{...c,...body.rates,pricing_version:5},message:"Room rates saved."});
   },{"@/components/ui/use-action-confirmation":{useActionConfirmation:()=>({confirm:async()=>true,confirmation:null})}});
   try{
-    await change(field("3-hour accommodation"),350);await change(field("8-hour swimming room"),900);await click(button("Save Standard Rooms rates"));
+    await change(field("3-hour accommodation"),350);await change(field("8-hour accommodation"),900);await click(button("Save Standard Rooms rates"));
     assert.deepEqual(posts[0],{classificationId:c.classification_id,expectedVersion:4,rates:{rate_3_hours:350,rate_8_hours:900,rate_12_hours:900,extension_hourly_rate:150,additional_guest_rate:0}});
     assert.match(h.container.textContent,/Room rates saved/);assert.equal(button("Save Standard Rooms rates").disabled,true);
   }finally{await h.close();}
@@ -168,8 +168,8 @@ test('Room Management exposes and saves the editable eight-hour swimming room pr
     posts.push(JSON.parse(options.body));return Response.json({success:true,result:{}});
   });
   try {
-    assert.equal(field('8-hour swimming room').value,'600');
-    await change(field('8-hour swimming room'),900);
+    assert.equal(field('8-hour accommodation').value,'600');
+    await change(field('8-hour accommodation'),900);
     await click(button('Review & Confirm'));await click(button('Save action'));
     assert.equal(posts.length,1);assert.equal(posts[0].action,'configure');assert.equal(posts[0].input.rate_8_hours,900);
   } finally { await h.close(); }
