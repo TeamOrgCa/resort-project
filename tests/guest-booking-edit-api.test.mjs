@@ -7,6 +7,25 @@ const id = "33333333-3333-4333-8333-333333333333", guest = "guest", service = "4
 const version = "a".repeat(64);
 const reservation = { reservation_id: id, guest_id: guest, reference_number: "MV-TEST", status: "confirmed", booking_mode: "day",
   start_datetime: "2027-06-14T08:00:00+08:00", end_datetime: "2027-06-14T16:00:00+08:00", adult_count: 22, child_count: 0 };
+
+test("the existing guest edit route dispatches room accommodation to the owner-checked room editor", async () => {
+  const delegated = [], loads = [];
+  const route = loadTsModule("app/api/reservations/edit/route.ts", {
+    "@/lib/supabase/server": { createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: guest } } }) }, from: () => {
+      const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { reservation_id: id, commercial_type: "room_accommodation", room_pricing: true } }) }; return q;
+    } }) },
+    "@/lib/server/reservation-editor": { loadReservationEditor: async () => { loads.push(true); throw new Error("Staff-only loader must not handle guest room edits"); } },
+    "@/app/api/reservations/rooms/edit/route": {
+      GET: async () => { delegated.push("get"); return Response.json({ roomAccommodation: true }); },
+      POST: async request => { delegated.push(await request.json()); return Response.json({ success: true }); },
+    },
+  });
+  const url = `http://localhost/api/reservations/edit?reservationId=${id}`;
+  assert.equal((await route.GET(new Request(url))).status, 200);
+  const input = { rooms: [{ occupants: 2 }], services: [], version, expectedTotal: 300 };
+  assert.equal((await route.POST(new Request(url, { method: "POST", body: JSON.stringify(input) }))).status, 200);
+  assert.deepEqual(delegated, ["get", input]); assert.equal(loads.length, 0);
+});
 function harness({ authenticated = true, owned = true, full = false, locked = null, refunds = [], rpcError = null, notifyFails = false, emailSent = true, committedTotal = 8150, maxQuantity = 10000, units = [], catalogUnits = [], canChangeDetails = true, additionalRooms = [], catalogError = null } = {}) {
   const calls = [], reads = [], emails = [];
   const loaded = { reservation, additionalRooms, units, catalogUnits, services: [{ service_id: service, quantity: 2, price_at_time: 100 }], catalogServices: [{ service_id: service, name: "Table", is_active: false, price: 999, max_quantity:maxQuantity }],
