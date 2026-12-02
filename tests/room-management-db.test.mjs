@@ -89,6 +89,31 @@ test("checkout requires verified full payment, then cleaning and explicit readin
   assert.equal((await one("select status from reservations")).status, "completed");
   await operate("ready"); assert.equal((await one("select status from physical_rooms where room_id=$1", [room])).status, "vacant");
 });
+
+test("a cleaning room can be assigned but stays reserved until housekeeping marks it ready and staff checks in", async () => {
+  await db.query("insert into reservations(reservation_id,reference_number,commercial_type,status,start_datetime,end_datetime,adult_count,child_count) values($1,'CLEAN-ASSIGN','room_accommodation','confirmed',date_trunc('day',clock_timestamp() at time zone 'Asia/Manila') at time zone 'Asia/Manila',clock_timestamp()+interval '3 hours',2,0)", [id(10)]);
+  await db.query("insert into transactions(reservation_id,total_amount,status) values($1,1000,'unpaid')", [id(10)]);
+  await operate("cleaning");
+  await operate("assign", { reference: "CLEAN-ASSIGN", occupants: 2, charge_accommodation: false });
+  const assignment = await one("select * from room_assignments where reservation_id=$1", [id(10)]);
+  assert.equal(assignment.state, "reserved"); assert.equal(assignment.checked_in_at, null);
+  assert.equal((await one("select status from physical_rooms where room_id=$1", [room])).status, "cleaning");
+  await assert.rejects(() => operate("check_in", { assignment_id: assignment.assignment_id }), e => e.code === "40001" && /ready room/.test(e.message));
+  assert.equal((await one("select checked_in_at from reservations where reservation_id=$1", [id(10)])).checked_in_at, null);
+  await operate("ready");
+  await operate("check_in", { assignment_id: assignment.assignment_id });
+  assert.equal((await one("select state from room_assignments where assignment_id=$1", [assignment.assignment_id])).state, "occupied");
+  assert.equal((await one("select status from physical_rooms where room_id=$1", [room])).status, "occupied");
+});
+
+test("assigning an already checked-in guest to a cleaning room is blocked because it would immediately occupy it", async () => {
+  await db.query("insert into reservations(reservation_id,reference_number,commercial_type,status,start_datetime,end_datetime,adult_count,child_count,checked_in_at,checked_in_by) values($1,'CHECKED-IN-ASSIGN','room_accommodation','confirmed',date_trunc('day',clock_timestamp() at time zone 'Asia/Manila') at time zone 'Asia/Manila',clock_timestamp()+interval '3 hours',2,0,clock_timestamp(),$2)", [id(10), id(1)]);
+  await db.query("insert into transactions(reservation_id,total_amount,status) values($1,1000,'unpaid')", [id(10)]);
+  await operate("cleaning");
+  await assert.rejects(() => operate("assign", { reference: "CHECKED-IN-ASSIGN", occupants: 2, charge_accommodation: false }), e => e.code === "40001" && /ready, unoccupied room/.test(e.message));
+  assert.equal((await one("select count(*)::int n from room_assignments where reservation_id=$1", [id(10)])).n, 0);
+  assert.equal((await one("select status from physical_rooms where room_id=$1", [room])).status, "cleaning");
+});
 test("individual check-in and checkout do not prematurely complete other assigned rooms", async () => {
   const a = await reserved(10, room, 0, 3), other = (await one("select room_id from physical_rooms where room_number='S02'")).room_id;
   const b = await one("insert into room_assignments(room_id,reservation_id,occupants,starts_at,expected_checkout) select $1,reservation_id,2,start_datetime,end_datetime from reservations where reservation_id=$2 returning *", [other, id(10)]);
