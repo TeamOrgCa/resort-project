@@ -15,6 +15,8 @@ import subprocess
 import sys
 
 
+import utils.transport
+import utils.session
 DOCS = Path(__file__).resolve().parent
 ROOT = DOCS.parent
 
